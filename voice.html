@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raniwala — Voice Input</title>
+<!--
+  VOICE BRIDGE for the Raniwala dashboard's AI chatbot.
+  WHY: Google Apps Script runs the dashboard inside a sandboxed iframe that blocks the microphone.
+       A separate page opened in a pop-up is NOT sandboxed, so the mic works here and the text is
+       sent back to the dashboard. (This is Google's own recommended approach.)
+  HOW TO USE:
+    1. Host this single file on any https site with its own address, e.g. GitHub Pages:
+         - create a public GitHub repo, upload voice.html, enable Pages (Settings ▸ Pages ▸ main).
+         - your URL becomes like  https://<user>.github.io/<repo>/voice.html
+       (Netlify Drop, Cloudflare Pages, or your own website work too.)
+    2. Open code.gs's paired index.html and set:  const VOICE_BRIDGE_URL = 'PASTE_THAT_URL';
+       (it's near the "Voice input" comment in the chatbot script). Redeploy.
+    3. In the dashboard, tap the mic. The first time, this page asks to allow the microphone — click Allow.
+-->
+<style>
+  html,body{margin:0;height:100%}
+  body{font-family:'Inter',system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#ffffff;color:#0a0a0a;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:22px;text-align:center}
+  .mic{width:92px;height:92px;border-radius:50%;display:grid;place-items:center;background:#faf6ea;border:2px solid #9a7b2e;color:#9a7b2e;transition:.2s}
+  .mic.live{background:#b3261e;border-color:#b3261e;color:#fff;animation:pulse 1.3s infinite}
+  .mic svg{width:44px;height:44px}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(179,38,30,.45)}70%{box-shadow:0 0 0 16px rgba(179,38,30,0)}100%{box-shadow:0 0 0 0 rgba(179,38,30,0)}}
+  h1{font-size:17px;font-weight:800;margin:0}
+  #status{font-size:14px;font-weight:600;color:#42454c;min-height:22px}
+  #txt{font-size:15px;font-weight:700;color:#0a0a0a;max-width:420px;min-height:24px}
+  .err{color:#b3261e}
+  button{font-family:inherit;font-size:13px;font-weight:800;border:1px solid #0a0a0a;background:#0a0a0a;color:#fff;border-radius:9px;padding:9px 16px;cursor:pointer}
+  button.ghost{background:#fff;color:#0a0a0a;border-color:#e7e4dd}
+  .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+  .hint{font-size:11.5px;color:#7a7e87;max-width:380px}
+</style>
+</head>
+<body>
+  <div class="mic" id="mic">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg>
+  </div>
+  <h1>Speak your question</h1>
+  <div id="status">Starting microphone…</div>
+  <div id="txt"></div>
+  <div class="row">
+    <button id="startBtn" class="ghost" style="display:none">Start listening</button>
+    <button id="sendBtn" style="display:none">Send</button>
+    <button id="closeBtn" class="ghost">Close</button>
+  </div>
+  <div class="hint">This window is only used to capture your voice and send the text back to the dashboard. It closes automatically.</div>
+
+<script>
+(function(){
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var mic=document.getElementById('mic'), status=document.getElementById('status'), txt=document.getElementById('txt');
+  var startBtn=document.getElementById('startBtn'), sendBtn=document.getElementById('sendBtn'), closeBtn=document.getElementById('closeBtn');
+  var recog=null, finalText='', sent=false;
+
+  function post(t){ if(sent) return; sent=true; try{ if(window.opener) window.opener.postMessage({type:'raniwala-voice', text:(t||'').trim()}, '*'); }catch(e){} }
+  function done(t){ post(t); setTimeout(function(){ try{ window.close(); }catch(e){} }, 250); }
+
+  closeBtn.onclick=function(){ done(finalText); };
+  sendBtn.onclick=function(){ done(finalText); };
+
+  if(!SR){ status.className='err'; status.textContent='Speech recognition needs Google Chrome or Microsoft Edge on this device.'; mic.classList.remove('live'); startBtn.style.display='none'; return; }
+
+  function build(){
+    recog = new SR(); recog.lang='en-IN'; recog.interimResults=true; recog.continuous=false; recog.maxAlternatives=1;
+    recog.onstart=function(){ mic.classList.add('live'); status.textContent='Listening… speak now'; startBtn.style.display='none'; };
+    recog.onresult=function(e){ var t=''; for(var i=0;i<e.results.length;i++) t+=e.results[i][0].transcript; finalText=t; txt.textContent=t; sendBtn.style.display=''; 
+      if(e.results[e.results.length-1].isFinal){ status.textContent='Got it — sending…'; done(t); } };
+    recog.onerror=function(e){ mic.classList.remove('live');
+      if(e.error==='not-allowed'||e.error==='service-not-allowed'){ status.className='err'; status.textContent='Microphone permission was denied. Click the mic/lock icon in the address bar, allow the microphone, then Start.'; }
+      else if(e.error==='no-speech'){ status.textContent='No speech detected. Tap Start and try again.'; }
+      else { status.textContent='Voice error: '+e.error; }
+      startBtn.style.display=''; };
+    recog.onend=function(){ mic.classList.remove('live'); if(!sent && finalText){ done(finalText); } else if(!sent){ status.textContent='Tap Start to try again.'; startBtn.style.display=''; } };
+  }
+  function start(){ finalText=''; txt.textContent=''; sent=false; try{ build(); recog.start(); }catch(e){ status.textContent='Tap Start to begin.'; startBtn.style.display=''; } }
+
+  startBtn.onclick=start;
+  mic.onclick=start;
+  // Auto-start (the pop-up was opened by a user click, so this is allowed). Chrome will prompt for mic once.
+  window.addEventListener('load', function(){ setTimeout(start, 150); });
+})();
+</script>
+</body>
+</html>
